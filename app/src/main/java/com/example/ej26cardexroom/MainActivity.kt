@@ -6,27 +6,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Divider
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -35,20 +33,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ej26cardexroom.data.local.CardexRepository
 import com.example.ej26cardexroom.data.local.AppDatabase
 import com.example.ej26cardexroom.data.local.CardexDetalle
+import com.example.ej26cardexroom.data.local.CardexRepository
 import com.example.ej26cardexroom.data.local.MateriaEntity
 import com.example.ej26cardexroom.viewmodel.CardexViewModel
 import com.example.ej26cardexroom.viewmodel.ModoFiltro
 import kotlinx.coroutines.launch
-import androidx.compose.ui.platform.LocalContext
 
 class MainActivity : ComponentActivity() {
 
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CardexScreen(
     viewModel: CardexViewModel = viewModel()
@@ -84,11 +86,17 @@ fun CardexScreen(
     val materias by viewModel.materias.collectAsStateWithLifecycle()
     val registros by viewModel.registros.collectAsStateWithLifecycle()
     val faltantes by viewModel.materiasFaltantes.collectAsStateWithLifecycle()
-    val creditos by viewModel.creditosAprobados.collectAsStateWithLifecycle()
-    val promedio by viewModel.promedio.collectAsStateWithLifecycle()
+    val semestresConRegistros by viewModel.semestresConRegistros.collectAsStateWithLifecycle()
+    val semestresConFaltantes by viewModel.semestresConFaltantes.collectAsStateWithLifecycle()
+    val creditos by viewModel.creditosFiltrados.collectAsStateWithLifecycle()
+    val promedio by viewModel.promedioFiltrado.collectAsStateWithLifecycle()
+
+    val modoFiltro by viewModel.modoFiltro.collectAsStateWithLifecycle()
+    val semestreFiltro by viewModel.semestreFiltro.collectAsStateWithLifecycle()
+    val semestreFaltantesFiltro by viewModel.semestreFaltantesFiltro.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
-    var semestreFiltroTexto by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -103,7 +111,6 @@ fun CardexScreen(
                 .padding(12.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            val context = LocalContext.current
             FormularioCardex(
                 materias = materias,
                 materiaSeleccionada = viewModel.materiaSeleccionada,
@@ -120,11 +127,7 @@ fun CardexScreen(
                 onGuardar = {
                     scope.launch {
                         val mensaje = viewModel.guardar()
-                        Toast.makeText(
-                            context,
-                            mensaje,
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Toast.makeText(context, mensaje, Toast.LENGTH_SHORT).show()
                     }
                 },
                 onLimpiar = { viewModel.limpiarFormulario() }
@@ -132,35 +135,30 @@ fun CardexScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            ResumenCard(creditos = creditos, promedio = promedio)
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FiltrosCard(
-                modoFiltro = viewModel.getModoFiltro(),
-                semestreFiltroTexto = semestreFiltroTexto,
-                onModoSeleccionado = { viewModel.setModoFiltro(it) },
-                onSemestreFiltroChange = {
-                    semestreFiltroTexto = it
-                    viewModel.setSemestreFiltro(it)
-                }
+            ResumenCard(
+                creditos = creditos,
+                promedio = promedio
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            when (viewModel.getModoFiltro()) {
-                ModoFiltro.FALTANTES -> {
-                    Text(
-                        text = "Materias faltantes",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ListaFaltantes(faltantes)
-                }
+            FiltrosCard(
+                modoFiltro = modoFiltro,
+                semestresRegistros = semestresConRegistros,
+                semestreRegistroSeleccionado = semestreFiltro,
+                semestresFaltantes = semestresConFaltantes,
+                semestreFaltanteSeleccionado = semestreFaltantesFiltro,
+                onModoSeleccionado = { viewModel.setModoFiltro(it) },
+                onSemestreRegistroSeleccionado = { viewModel.setSemestreFiltro(it) },
+                onSemestreFaltanteSeleccionado = { viewModel.setSemestreFaltantesFiltro(it) }
+            )
 
-                else -> {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            when (modoFiltro) {
+                ModoFiltro.TODOS, ModoFiltro.POR_SEMESTRE -> {
                     Text(
-                        text = "Registros del cárdex",
+                        text = if (modoFiltro == ModoFiltro.TODOS) "Registros del cárdex" else "Registros por semestre",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -170,11 +168,21 @@ fun CardexScreen(
                         onEliminar = { viewModel.eliminar(it) }
                     )
                 }
+
+                ModoFiltro.FALTANTES -> {
+                    Text(
+                        text = "Materias faltantes",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ListaFaltantes(faltantes)
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FormularioCardex(
     materias: List<MateriaEntity>,
@@ -205,28 +213,44 @@ fun FormularioCardex(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            OutlinedTextField(
-                value = materiaSeleccionada?.let { "${it.clave} - ${it.nombre}" } ?: "",
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Materia") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = true }
-            )
-
-            DropdownMenu(
+            ExposedDropdownMenuBox(
                 expanded = expanded,
-                onDismissRequest = { expanded = false }
+                onExpandedChange = { expanded = !expanded }
             ) {
-                materias.forEach { materia ->
-                    DropdownMenuItem(
-                        text = { Text("${materia.clave} - ${materia.nombre}") },
-                        onClick = {
-                            onMateriaSeleccionada(materia)
-                            expanded = false
+                OutlinedTextField(
+                    value = materiaSeleccionada?.let { "${it.clave} - ${it.nombre}" } ?: "",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Materia") },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor()
+                )
+
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    if (materias.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("No hay materias cargadas") },
+                            enabled = false,
+                            onClick = {}
+                        )
+                    } else {
+                        materias.forEach { materia ->
+                            DropdownMenuItem(
+                                text = { Text("${materia.clave} - ${materia.nombre}") },
+                                onClick = {
+                                    onMateriaSeleccionada(materia)
+                                    expanded = false
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
 
@@ -252,12 +276,16 @@ fun FormularioCardex(
 
             Text("Período")
             Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     selected = periodo == "Enero-Junio",
                     onClick = { onPeriodoChange("Enero-Junio") },
                     label = { Text("Enero-Junio") }
                 )
+
                 FilterChip(
                     selected = periodo == "Agosto-Diciembre",
                     onClick = { onPeriodoChange("Agosto-Diciembre") },
@@ -280,6 +308,7 @@ fun FormularioCardex(
                 Button(onClick = onGuardar) {
                     Text(if (editando) "Actualizar" else "Guardar")
                 }
+
                 TextButton(onClick = onLimpiar) {
                     Text("Limpiar")
                 }
@@ -295,7 +324,10 @@ fun ResumenCard(
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text("Resumen académico", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Resumen académico",
+                style = MaterialTheme.typography.titleMedium
+            )
             Spacer(modifier = Modifier.height(8.dp))
             Text("Créditos aprobados: $creditos")
             Text("Promedio: ${"%.2f".format(promedio)}")
@@ -303,41 +335,148 @@ fun ResumenCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FiltrosCard(
     modoFiltro: ModoFiltro,
-    semestreFiltroTexto: String,
+    semestresRegistros: List<Int>,
+    semestreRegistroSeleccionado: Int?,
+    semestresFaltantes: List<Int>,
+    semestreFaltanteSeleccionado: Int?,
     onModoSeleccionado: (ModoFiltro) -> Unit,
-    onSemestreFiltroChange: (String) -> Unit
+    onSemestreRegistroSeleccionado: (Int?) -> Unit,
+    onSemestreFaltanteSeleccionado: (Int?) -> Unit
 ) {
+    var expandedSemestresRegistros by remember { mutableStateOf(false) }
+    var expandedSemestresFaltantes by remember { mutableStateOf(false) }
+
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text("Filtros", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Filtros",
+                style = MaterialTheme.typography.titleMedium
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = modoFiltro == ModoFiltro.TODOS,
                     onClick = { onModoSeleccionado(ModoFiltro.TODOS) },
                     label = { Text("Todos") }
                 )
-                AssistChip(
+
+                FilterChip(
+                    selected = modoFiltro == ModoFiltro.POR_SEMESTRE,
                     onClick = { onModoSeleccionado(ModoFiltro.POR_SEMESTRE) },
                     label = { Text("Por semestre") }
                 )
-                AssistChip(
+
+                FilterChip(
+                    selected = modoFiltro == ModoFiltro.FALTANTES,
                     onClick = { onModoSeleccionado(ModoFiltro.FALTANTES) },
                     label = { Text("Faltantes") }
                 )
             }
 
             if (modoFiltro == ModoFiltro.POR_SEMESTRE) {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = semestreFiltroTexto,
-                    onValueChange = onSemestreFiltroChange,
-                    label = { Text("Semestre a filtrar") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                ExposedDropdownMenuBox(
+                    expanded = expandedSemestresRegistros,
+                    onExpandedChange = { expandedSemestresRegistros = !expandedSemestresRegistros }
+                ) {
+                    OutlinedTextField(
+                        value = semestreRegistroSeleccionado?.let { "Semestre $it" } ?: "Selecciona semestre",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Filtrar por semestre") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedSemestresRegistros)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = expandedSemestresRegistros,
+                        onDismissRequest = { expandedSemestresRegistros = false }
+                    ) {
+                        if (semestresRegistros.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No hay registros") },
+                                enabled = false,
+                                onClick = {}
+                            )
+                        } else {
+                            semestresRegistros.forEach { semestre ->
+                                DropdownMenuItem(
+                                    text = { Text("Semestre $semestre") },
+                                    onClick = {
+                                        onSemestreRegistroSeleccionado(semestre)
+                                        expandedSemestresRegistros = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (modoFiltro == ModoFiltro.FALTANTES) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                ExposedDropdownMenuBox(
+                    expanded = expandedSemestresFaltantes,
+                    onExpandedChange = { expandedSemestresFaltantes = !expandedSemestresFaltantes }
+                ) {
+                    OutlinedTextField(
+                        value = semestreFaltanteSeleccionado?.let { "Semestre $it" } ?: "Todos",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Semestre de faltantes") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedSemestresFaltantes)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = expandedSemestresFaltantes,
+                        onDismissRequest = { expandedSemestresFaltantes = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Todos") },
+                            onClick = {
+                                onSemestreFaltanteSeleccionado(null)
+                                expandedSemestresFaltantes = false
+                            }
+                        )
+
+                        if (semestresFaltantes.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No hay materias") },
+                                enabled = false,
+                                onClick = {}
+                            )
+                        } else {
+                            semestresFaltantes.forEach { semestre ->
+                                DropdownMenuItem(
+                                    text = { Text("Semestre $semestre") },
+                                    onClick = {
+                                        onSemestreFaltanteSeleccionado(semestre)
+                                        expandedSemestresFaltantes = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -358,10 +497,12 @@ fun ListaRegistros(
         registros.forEach { item ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${item.materiaClave} - ${item.nombre}")
+                    Text(
+                        text = "${item.materiaClave} - ${item.nombre}",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                     Text("Créditos: ${item.creditos}")
-                    Text("Semestre cursado: ${item.semestreCursado}")
-                    Text("Año: ${item.anio}")
+                    Text("Semestre: ${item.semestreCursado} | Año: ${item.anio}")
                     Text("Período: ${item.periodo}")
                     Text("Calificación: ${item.calificacion}")
 
@@ -392,7 +533,10 @@ fun ListaFaltantes(faltantes: List<MateriaEntity>) {
         faltantes.forEach { materia ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${materia.clave} - ${materia.nombre}")
+                    Text(
+                        text = "${materia.clave} - ${materia.nombre}",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                     Text("Créditos: ${materia.creditos}")
                     Text("Semestre del plan: ${materia.semestrePlan}")
                 }
@@ -400,11 +544,3 @@ fun ListaFaltantes(faltantes: List<MateriaEntity>) {
         }
     }
 }
-
-
-
-
-
-
-
-

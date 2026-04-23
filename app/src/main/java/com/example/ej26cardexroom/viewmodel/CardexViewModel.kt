@@ -6,14 +6,16 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.ej26cardexroom.data.local.CardexRepository
 import com.example.ej26cardexroom.data.local.CardexDetalle
 import com.example.ej26cardexroom.data.local.CardexEntity
+import com.example.ej26cardexroom.data.local.CardexRepository
 import com.example.ej26cardexroom.data.local.MateriaEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -37,8 +39,14 @@ class CardexViewModel(
     var editandoId by mutableStateOf<Int?>(null)
         private set
 
-    private val modoFiltro = MutableStateFlow(ModoFiltro.TODOS)
-    private val semestreFiltro = MutableStateFlow<Int?>(null)
+    private val _modoFiltro = MutableStateFlow(ModoFiltro.TODOS)
+    val modoFiltro: StateFlow<ModoFiltro> = _modoFiltro.asStateFlow()
+
+    private val _semestreFiltro = MutableStateFlow<Int?>(null)
+    val semestreFiltro: StateFlow<Int?> = _semestreFiltro.asStateFlow()
+
+    private val _semestreFaltantesFiltro = MutableStateFlow<Int?>(null)
+    val semestreFaltantesFiltro: StateFlow<Int?> = _semestreFaltantesFiltro.asStateFlow()
 
     val materias: StateFlow<List<MateriaEntity>> = repository.materias.stateIn(
         viewModelScope,
@@ -46,23 +54,99 @@ class CardexViewModel(
         emptyList()
     )
 
-    val materiasFaltantes: StateFlow<List<MateriaEntity>> = repository.materiasFaltantes.stateIn(
+    private val todosLosRegistros = repository.getRegistros().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    private val todasLasFaltantes = repository.materiasFaltantes.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         emptyList()
     )
 
     val registros: StateFlow<List<CardexDetalle>> =
-        semestreFiltro.flatMapLatest { semestre ->
-            if (modoFiltro.value == ModoFiltro.POR_SEMESTRE && semestre != null) {
-                repository.getRegistrosBySemestre(semestre)
-            } else {
-                repository.getRegistros()
+        combine(todosLosRegistros, _modoFiltro, _semestreFiltro) { registros, modo, semestre ->
+            when (modo) {
+                ModoFiltro.TODOS -> registros
+                ModoFiltro.POR_SEMESTRE -> {
+                    if (semestre != null) {
+                        registros.filter { it.semestreCursado == semestre }
+                    } else {
+                        // Si no hay semestre seleccionado en modo POR_SEMESTRE, 
+                        // podríamos mostrar vacio o el primero disponible.
+                        // Para evitar que se vea vacio al inicio, setModoFiltro ya asigna el primero.
+                        registros.filter { it.semestreCursado == semestre }
+                    }
+                }
+                ModoFiltro.FALTANTES -> emptyList()
             }
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
             emptyList()
+        )
+
+    val materiasFaltantes: StateFlow<List<MateriaEntity>> =
+        combine(todasLasFaltantes, _modoFiltro, _semestreFaltantesFiltro) { faltantes, modo, semestre ->
+            if (modo != ModoFiltro.FALTANTES) {
+                emptyList()
+            } else {
+                if (semestre != null) {
+                    faltantes.filter { it.semestrePlan == semestre }
+                } else {
+                    faltantes
+                }
+            }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    val semestresConRegistros: StateFlow<List<Int>> =
+        todosLosRegistros
+            .map { registros -> registros.map { it.semestreCursado }.distinct().sorted() }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
+
+    val semestresConFaltantes: StateFlow<List<Int>> =
+        todasLasFaltantes
+            .map { faltantes -> faltantes.map { it.semestrePlan }.distinct().sorted() }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
+
+    val creditosFiltrados: StateFlow<Int> =
+        combine(_modoFiltro, registros, materiasFaltantes) { modo, registrosFiltrados, faltantesFiltradas ->
+            when (modo) {
+                ModoFiltro.TODOS,
+                ModoFiltro.POR_SEMESTRE -> registrosFiltrados.sumOf { it.creditos }
+                ModoFiltro.FALTANTES -> faltantesFiltradas.sumOf { it.creditos }
+            }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            0
+        )
+
+    val promedioFiltrado: StateFlow<Double> =
+        combine(_modoFiltro, registros) { modo, registrosFiltrados ->
+            if (modo == ModoFiltro.FALTANTES || registrosFiltrados.isEmpty()) {
+                0.0
+            } else {
+                registrosFiltrados.map { it.calificacion }.average()
+            }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            0.0
         )
 
     val creditosAprobados: StateFlow<Int> = repository.creditosAprobados.stateIn(
@@ -88,13 +172,34 @@ class CardexViewModel(
     }
 
     fun setModoFiltro(modo: ModoFiltro) {
-        modoFiltro.value = modo
+        _modoFiltro.value = modo
+
+        when (modo) {
+            ModoFiltro.TODOS -> {
+                _semestreFiltro.value = null
+                _semestreFaltantesFiltro.value = null
+            }
+
+            ModoFiltro.POR_SEMESTRE -> {
+                _semestreFaltantesFiltro.value = null
+                if (_semestreFiltro.value == null) {
+                    _semestreFiltro.value = semestresConRegistros.value.firstOrNull()
+                }
+            }
+
+            ModoFiltro.FALTANTES -> {
+                _semestreFiltro.value = null
+                // En faltantes podemos dejar el semestre de faltantes en null para mostrar "Todos"
+            }
+        }
     }
 
-    fun getModoFiltro(): ModoFiltro = modoFiltro.value
+    fun setSemestreFiltro(semestre: Int?) {
+        _semestreFiltro.value = semestre
+    }
 
-    fun setSemestreFiltro(valor: String) {
-        semestreFiltro.value = valor.toIntOrNull()
+    fun setSemestreFaltantesFiltro(semestre: Int?) {
+        _semestreFaltantesFiltro.value = semestre
     }
 
     fun limpiarFormulario() {
